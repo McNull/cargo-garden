@@ -1,0 +1,89 @@
+# Using cargo-garden
+
+`cargo-garden` keeps independent Rust binary projects in a local collection. It
+currently supports Zed only and must be launched from Zed's integrated terminal.
+It supports macOS and Linux; Windows is not currently supported. VS Code support
+is planned for a future phase.
+
+## Start the application
+
+Run `cargo-garden` from a Zed terminal to open the interactive menu. Startup
+requires `ZED_ENVIRONMENT=cli` and `ZED_TERM=true`; otherwise the application
+exits with a message explaining how to launch it correctly. Pass `--root <dir>`
+to use a different playground root, for example while developing or testing:
+
+The current working directory must not contain a `Cargo.toml`: nested
+playgrounds are not yet supported, so start cargo-garden from a clean directory.
+This check applies even when `--root` is supplied; `--root` changes the data
+directory but does not change the startup directory requirement.
+
+```sh
+cargo run --manifest-path project/Cargo.toml -- --root ./playgrounds
+```
+
+Use `--verbose` (or `-v`) to print the Zed command to the terminal when it is
+started:
+
+```sh
+cargo-garden --verbose
+```
+
+The default root is `./playgrounds/`, relative to the current working directory.
+It contains `config.jsonc` and each playground directory directly, such as
+`./playgrounds/<name>/`. `--root` overrides this data root. Existing data in
+older default locations is not migrated.
+
+The menu supports arrow-key navigation, Enter to open, `/` to search, `n` to
+create, `r` to rename, and `d` to delete after confirmation. Press `?` to show
+the shortcuts and `q` to quit. When creating, leave the name blank to generate
+a unique readable name.
+
+## Zed and runner behavior
+
+On first launch, cargo-garden creates `config.jsonc` with comments describing
+the runner setting. An omitted runner uses `"auto"`; `null` disables it, and
+automatic runner selection uses `bacon run` when Bacon is available (rather
+than Bacon's default check job). Editor selection is not configurable:
+cargo-garden always opens projects in Zed.
+
+New playgrounds do not get their own Git repository by default. Set `gitInit`
+to `true` in `config.jsonc`, or pass `--git-init` when starting cargo-garden, to
+initialize each new playground as an independent Git repository. The CLI flag
+enables this for the current launch even when the config setting is false.
+
+When a project is opened, cargo-garden prefers `<project>/src/main.rs`. If that
+file is missing, it searches the project tree for a Rust source file containing
+a top-level `main` function (skipping `.git/` and `target/`). It runs
+`zed -e <path-to-main>` to open the file in the existing Zed session; it does
+not start a new editor session. Ensure the `zed` CLI is available in Zed's
+terminal environment.
+
+Custom values are command strings split into an executable and arguments using
+shell-like quoting, but **are not run through a shell**. Shell features such as
+pipes, redirects, variables, and command substitution are not available. For
+example:
+
+```json5
+{
+  runner: "cargo run --quiet",
+}
+```
+
+The Zed and runner processes receive `PLAYGROUND_LOCATION` set to the selected
+playground's absolute path and start with that playground as their working
+directory. Zed launch is asynchronous. A configured runner is run in the
+foreground, and the menu returns after it exits. Set `runner` to `null` to
+return immediately after opening the source file.
+
+## Develop and test
+
+The application source and Cargo manifest are in `./project`. From the repository
+root, use `./playgrounds` as the explicit development data root rather than the
+application's implicit default. Tests use temporary directories. For manual
+checks, provide the development root explicitly:
+
+```sh
+cargo run --manifest-path project/Cargo.toml -- --root ./playgrounds
+cargo run --manifest-path project/Cargo.toml -- --root ./playgrounds --git-init
+cargo test --manifest-path project/Cargo.toml
+```
