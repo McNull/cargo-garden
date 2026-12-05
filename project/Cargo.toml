@@ -2,6 +2,10 @@
 name = "cargo-garden"
 version = "0.1.0"
 edition = "2024"
+description = "An offline collection of local Rust playgrounds for macOS and Linux"
+repository = "https://github.com/McNull/cargo-garden"
+readme = "../README.md"
+license = "MIT"
 
 [dependencies]
 anyhow = "1"
