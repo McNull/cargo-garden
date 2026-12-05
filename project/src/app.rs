@@ -337,6 +337,25 @@ fn draw(frame: &mut ratatui::Frame, app: &App) {
         ),
         areas[2],
     );
+    let active_input = match app.mode {
+        Mode::Search => Some(format!("Search: {}", app.query)),
+        Mode::Create => Some(format!(
+            "New playground name (blank = generated): {}",
+            app.input
+        )),
+        Mode::Rename => Some(format!("Rename playground: {}", app.input)),
+        Mode::Browse | Mode::ConfirmDelete => None,
+    };
+    if let Some(prompt) = active_input {
+        let inner = areas[2].inner(ratatui::layout::Margin::new(1, 1));
+        if inner.width > 0 && inner.height > 0 {
+            let prompt_width = ratatui::text::Text::from(prompt.as_str()).width();
+            let x = inner
+                .x
+                .saturating_add(prompt_width.min(usize::from(inner.width - 1)) as u16);
+            frame.set_cursor_position((x, inner.y));
+        }
+    }
     frame.render_widget(
         Paragraph::new("↑/↓ move · Enter open · / search · n new · r rename · d delete · q quit"),
         areas[3],
@@ -355,4 +374,43 @@ fn restore_terminal() -> Result<()> {
     disable_raw_mode().context("Could not restore terminal mode")?;
     execute!(io::stdout(), LeaveAlternateScreen).context("Could not leave alternate screen")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::CommandSetting;
+    use ratatui::backend::{Backend, TestBackend};
+
+    fn cursor_for(mode: Mode, input: &str) -> ratatui::layout::Position {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::initialize(temp.path().join("garden")).unwrap();
+        let mut app = App::new(
+            store,
+            Settings {
+                runner: CommandSetting::Disabled,
+                git_init: false,
+            },
+            Editor::Zed,
+            false,
+        )
+        .unwrap();
+        app.mode = mode;
+        match mode {
+            Mode::Search => app.query = input.into(),
+            Mode::Create | Mode::Rename => app.input = input.into(),
+            Mode::Browse | Mode::ConfirmDelete => unreachable!(),
+        }
+
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        terminal.backend_mut().get_cursor_position().unwrap()
+    }
+
+    #[test]
+    fn cursor_is_placed_at_the_end_of_each_active_input() {
+        assert_eq!(cursor_for(Mode::Search, "abc"), (12, 20).into());
+        assert_eq!(cursor_for(Mode::Create, "abc"), (45, 20).into());
+        assert_eq!(cursor_for(Mode::Rename, "abc"), (23, 20).into());
+    }
 }
