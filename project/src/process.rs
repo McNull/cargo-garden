@@ -1,4 +1,4 @@
-use crate::config::{CommandSetting, Settings};
+use crate::config::{CommandSetting, Editor, Settings};
 use anyhow::{Context, Result};
 use std::{
     fs,
@@ -7,15 +7,21 @@ use std::{
     process::{Command, Stdio},
 };
 
-pub fn open_playground(path: &Path, settings: &Settings, verbose: bool) -> Result<Vec<String>> {
+pub fn open_playground(
+    path: &Path,
+    editor: Editor,
+    settings: &Settings,
+    verbose: bool,
+) -> Result<Vec<String>> {
     let mut messages = Vec::new();
     let main_file = resolve_main_file(path)?;
-    let args = zed_open_args(&main_file);
-    log_editor_command("zed", &args, verbose);
-    spawn_editor("zed", &args, path)?;
+    let (program, args) = editor_command(editor, &main_file);
+    log_editor_command(program, &args, verbose);
+    spawn_editor(program, &args, path, editor)?;
     messages.push(format!(
-        "Opened {} in the current Zed session.",
-        main_file.display()
+        "Opened {} in the current {} session.",
+        main_file.display(),
+        editor.name()
     ));
     if matches!(settings.runner, CommandSetting::Disabled) {
         return Ok(messages);
@@ -48,10 +54,10 @@ fn display_command(program: &str, args: &[String]) -> String {
     shell_words::join(std::iter::once(program.to_owned()).chain(args.iter().cloned()))
 }
 
-fn spawn_editor(program: &str, args: &[String], path: &Path) -> Result<()> {
+fn spawn_editor(program: &str, args: &[String], path: &Path, editor: Editor) -> Result<()> {
     Command::new(program).args(args).env("PLAYGROUND_LOCATION", path)
         .current_dir(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .spawn().with_context(|| format!("Could not start Zed using '{program}'. Ensure the Zed CLI is available in this terminal"))?;
+        .spawn().with_context(|| format!("Could not start {} using '{program}'. Ensure the editor CLI is available in this terminal", editor.name()))?;
     Ok(())
 }
 
@@ -104,8 +110,17 @@ fn collect_rust_files(directory: &Path, candidates: &mut Vec<PathBuf>) -> Result
     Ok(())
 }
 
-fn zed_open_args(main_file: &Path) -> Vec<String> {
-    vec!["-e".to_owned(), main_file.display().to_string()]
+fn editor_command(editor: Editor, main_file: &Path) -> (&'static str, Vec<String>) {
+    match editor {
+        Editor::Zed => (
+            "zed",
+            vec!["-e".to_owned(), main_file.display().to_string()],
+        ),
+        Editor::VsCode => (
+            "code",
+            vec!["--reuse-window".to_owned(), main_file.display().to_string()],
+        ),
+    }
 }
 
 fn run_blocking(program: &str, args: &[String], path: &Path) -> Result<()> {
@@ -190,9 +205,23 @@ mod tests {
 
     #[test]
     fn zed_opens_the_main_file_in_the_existing_session() {
-        let args = zed_open_args(Path::new("/project/src/main.rs"));
+        let (program, args) = editor_command(Editor::Zed, Path::new("/project/src/main.rs"));
         assert_eq!(args, ["-e", "/project/src/main.rs"]);
-        assert_eq!(display_command("zed", &args), "zed -e /project/src/main.rs");
+        assert_eq!(
+            display_command(program, &args),
+            "zed -e /project/src/main.rs"
+        );
+    }
+
+    #[test]
+    fn vscode_reuses_the_current_window() {
+        let (program, args) = editor_command(Editor::VsCode, Path::new("/project/src/main.rs"));
+        assert_eq!(program, "code");
+        assert_eq!(args, ["--reuse-window", "/project/src/main.rs"]);
+        assert_eq!(
+            display_command(program, &args),
+            "code --reuse-window /project/src/main.rs"
+        );
     }
 
     #[test]

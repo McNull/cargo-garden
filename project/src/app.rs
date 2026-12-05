@@ -1,4 +1,8 @@
-use crate::{config::Settings, names, process, storage::Store};
+use crate::{
+    config::{Editor, Settings},
+    names, process,
+    storage::Store,
+};
 use anyhow::{Context, Result};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyModifiers},
@@ -32,6 +36,7 @@ enum Mode {
 struct App {
     store: Store,
     settings: Settings,
+    editor: Editor,
     names: Vec<String>,
     selected: usize,
     query: String,
@@ -42,11 +47,12 @@ struct App {
 }
 
 impl App {
-    fn new(store: Store, settings: Settings, verbose: bool) -> Result<Self> {
+    fn new(store: Store, settings: Settings, editor: Editor, verbose: bool) -> Result<Self> {
         let names = store.list()?;
         Ok(Self {
             store,
             settings,
+            editor,
             names,
             selected: 0,
             query: String::new(),
@@ -225,7 +231,7 @@ impl App {
     fn open(&mut self, name: &str, terminal: &mut Tui) -> Result<()> {
         let path = self.store.absolute(name)?;
         restore_terminal()?;
-        let result = process::open_playground(&path, &self.settings, self.verbose);
+        let result = process::open_playground(&path, self.editor, &self.settings, self.verbose);
         if let Err(error) = setup_terminal(terminal) {
             let _ = restore_terminal();
             return Err(error);
@@ -238,20 +244,26 @@ impl App {
     }
 }
 
-pub fn run(store: Store, settings: Settings, verbose: bool) -> Result<()> {
+pub fn run(store: Store, settings: Settings, editor: Editor, verbose: bool) -> Result<()> {
     let mut terminal = Tui::new(CrosstermBackend::new(io::stdout()))?;
     let setup = setup_terminal(&mut terminal);
     if let Err(error) = setup {
         let _ = restore_terminal();
         return Err(error);
     }
-    let result = run_loop(&mut terminal, store, settings, verbose);
+    let result = run_loop(&mut terminal, store, settings, editor, verbose);
     let cleanup = restore_terminal();
     result.and(cleanup)
 }
 
-fn run_loop(terminal: &mut Tui, store: Store, settings: Settings, verbose: bool) -> Result<()> {
-    let mut app = App::new(store, settings, verbose)?;
+fn run_loop(
+    terminal: &mut Tui,
+    store: Store,
+    settings: Settings,
+    editor: Editor,
+    verbose: bool,
+) -> Result<()> {
+    let mut app = App::new(store, settings, editor, verbose)?;
     loop {
         terminal.draw(|frame| draw(frame, &app))?;
         if event::poll(Duration::from_millis(200))?

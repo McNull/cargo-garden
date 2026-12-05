@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
 const DEFAULT_CONFIG: &str = r#"{
-  // Runner to start after opening the project in Zed. Omitted means "auto"; null
+  // Runner to start after opening the project in your editor. Omitted means "auto"; null
   // disables it. "auto" uses Bacon when installed. Any other string is a
   // command and optional arguments, for example: "cargo run".
   "runner": "auto",
@@ -22,6 +22,21 @@ pub enum CommandSetting {
 pub struct Settings {
     pub runner: CommandSetting,
     pub git_init: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Editor {
+    Zed,
+    VsCode,
+}
+
+impl Editor {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Zed => "Zed",
+            Self::VsCode => "VS Code",
+        }
+    }
 }
 
 pub fn playground_root(override_root: Option<PathBuf>) -> Result<PathBuf> {
@@ -45,21 +60,26 @@ pub fn ensure_clean_working_directory(cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn zed_environment_is_valid(environment: Option<&str>, terminal: Option<&str>) -> bool {
-    environment == Some("cli") && terminal == Some("true")
+pub fn detect_editor(
+    term_program: Option<&str>,
+    zed_environment: Option<&str>,
+    zed_term: Option<&str>,
+) -> Option<Editor> {
+    match term_program {
+        Some("zed") => Some(Editor::Zed),
+        Some("vscode") => Some(Editor::VsCode),
+        _ if zed_environment == Some("cli") && zed_term == Some("true") => Some(Editor::Zed),
+        _ => None,
+    }
 }
 
-pub fn zed_environment_error() -> Result<(), &'static str> {
-    if zed_environment_is_valid(
+pub fn current_editor() -> Result<Editor, &'static str> {
+    detect_editor(
+        std::env::var("TERM_PROGRAM").ok().as_deref(),
         std::env::var("ZED_ENVIRONMENT").ok().as_deref(),
         std::env::var("ZED_TERM").ok().as_deref(),
-    ) {
-        Ok(())
-    } else {
-        Err(
-            "cargo-garden must be started in Zed's integrated terminal (ZED_ENVIRONMENT=cli and ZED_TERM=true).",
-        )
-    }
+    )
+    .ok_or("cargo-garden must be started from a Zed or VS Code integrated terminal (TERM_PROGRAM=zed or TERM_PROGRAM=vscode).")
 }
 
 pub fn load(path: &Path) -> Result<Settings> {

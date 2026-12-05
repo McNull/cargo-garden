@@ -1,16 +1,17 @@
 # Using cargo-garden
 
 `cargo-garden` keeps independent Rust binary projects in a local collection. It
-currently supports Zed only and must be launched from Zed's integrated terminal.
-It supports macOS and Linux; Windows is not currently supported. VS Code support
-is planned for a future phase.
+supports Zed and VS Code and must be launched from the corresponding integrated
+terminal. It supports macOS and Linux; Windows is not currently supported.
 
 ## Start the application
 
-Run `cargo-garden` from a Zed terminal to open the interactive menu. Startup
-requires `ZED_ENVIRONMENT=cli` and `ZED_TERM=true`; otherwise the application
-exits with a message explaining how to launch it correctly. Pass `--root <dir>`
-to use a different playground root, for example while developing or testing:
+Run `cargo-garden` from a Zed or VS Code integrated terminal to open the
+interactive menu. Startup detects Zed via `TERM_PROGRAM=zed` and VS Code via
+`TERM_PROGRAM=vscode`. For compatibility, Zed is also recognized when both
+`ZED_ENVIRONMENT=cli` and `ZED_TERM=true`; otherwise the application exits with
+a message explaining how to launch it correctly. Pass `--root <dir>` to use a
+different playground root, for example while developing or testing:
 
 The current working directory must not contain a `Cargo.toml`: nested
 playgrounds are not yet supported, so start cargo-garden from a clean directory.
@@ -21,8 +22,8 @@ directory but does not change the startup directory requirement.
 cargo run --manifest-path project/Cargo.toml -- --root ./playgrounds
 ```
 
-Use `--verbose` (or `-v`) to print the Zed command to the terminal when it is
-started:
+Use `--verbose` (or `-v`) to print the editor command to the terminal when it
+is started:
 
 ```sh
 cargo-garden --verbose
@@ -38,13 +39,13 @@ create, `r` to rename, and `d` to delete after confirmation. Press `?` to show
 the shortcuts and `q` to quit. When creating, leave the name blank to generate
 a unique readable name.
 
-## Zed and runner behavior
+## Editor and runner behavior
 
 On first launch, cargo-garden creates `config.jsonc` with comments describing
 the runner setting. An omitted runner uses `"auto"`; `null` disables it, and
 automatic runner selection uses `bacon run` when Bacon is available (rather
-than Bacon's default check job). Editor selection is not configurable:
-cargo-garden always opens projects in Zed.
+than Bacon's default check job). The editor is selected automatically from the
+integrated terminal environment.
 
 New playgrounds do not get their own Git repository by default. Set `gitInit`
 to `true` in `config.jsonc`, or pass `--git-init` when starting cargo-garden, to
@@ -54,9 +55,11 @@ enables this for the current launch even when the config setting is false.
 When a project is opened, cargo-garden prefers `<project>/src/main.rs`. If that
 file is missing, it searches the project tree for a Rust source file containing
 a top-level `main` function (skipping `.git/` and `target/`). It runs
-`zed -e <path-to-main>` to open the file in the existing Zed session; it does
-not start a new editor session. Ensure the `zed` CLI is available in Zed's
-terminal environment.
+`zed -e <path-to-main>` in Zed or `code --reuse-window <path-to-main>` in VS Code
+to open the file in the existing editor session. Ensure the selected editor's
+CLI is available in the integrated terminal environment. `TERM_PROGRAM` is a
+terminal convention, not a formal cross-editor standard; the legacy Zed markers
+are also accepted when `TERM_PROGRAM` is unavailable.
 
 Custom values are command strings split into an executable and arguments using
 shell-like quoting, but **are not run through a shell**. Shell features such as
@@ -69,9 +72,9 @@ example:
 }
 ```
 
-The Zed and runner processes receive `PLAYGROUND_LOCATION` set to the selected
+The editor and runner processes receive `PLAYGROUND_LOCATION` set to the selected
 playground's absolute path and start with that playground as their working
-directory. Zed launch is asynchronous. A configured runner is run in the
+directory. Editor launch is asynchronous. A configured runner is run in the
 foreground, and the menu returns after it exits. Set `runner` to `null` to
 return immediately after opening the source file.
 

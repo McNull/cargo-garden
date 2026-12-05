@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Build `cargo-garden`, a polished terminal application for macOS and Linux that provides an offline collection of local Rust playgrounds. It should make it easy to browse, create, open, rename, and delete playgrounds, then optionally run them. The application currently supports Zed only and must be launched from a Zed integrated terminal. VS Code support is planned for a later phase.
+Build `cargo-garden`, a polished terminal application for macOS and Linux that provides an offline collection of local Rust playgrounds. It should make it easy to browse, create, open, rename, and delete playgrounds, then optionally run them. The application supports Zed and VS Code and must be launched from the corresponding integrated terminal, detected using `TERM_PROGRAM=zed` or `TERM_PROGRAM=vscode` (with the legacy Zed markers accepted as a fallback).
 
 ## Product experience
 
@@ -10,9 +10,9 @@ Build `cargo-garden`, a polished terminal application for macOS and Linux that p
 - Support up/down navigation, Enter to open the selected playground, search by name, and shortcuts to create, rename, and delete playgrounds.
 - Show available shortcuts in the interface and require confirmation before deleting a playground.
 - Provide concise status messages during operations and helpful, actionable errors without losing user work.
-- At startup, require `ZED_ENVIRONMENT=cli` and `ZED_TERM=true`; otherwise exit with guidance to launch cargo-garden from a Zed terminal.
-- Stay in the current Zed session throughout the flow. Never launch a new editor session.
-- Follow the main flow: select or create a playground, prepare it, open its Rust binary entry point in the current Zed session, start the runner if enabled, and return to the menu when the runner stops. If the runner is disabled, return to the menu after opening the file.
+- At startup, require `TERM_PROGRAM=zed` or `TERM_PROGRAM=vscode`; accept `ZED_ENVIRONMENT=cli` and `ZED_TERM=true` as a legacy Zed fallback. Otherwise exit with guidance to launch cargo-garden from a supported editor's integrated terminal.
+- Stay in the current editor session throughout the flow. Never launch a new editor session.
+- Follow the main flow: select or create a playground, prepare it, open its Rust binary entry point in the current editor session, start the runner if enabled, and return to the menu when the runner stops. If the runner is disabled, return to the menu after opening the file.
 
 ## Playground names and lifecycle
 
@@ -31,18 +31,18 @@ The JSONC configuration supports these properties:
 - `runner`: omitted means `"auto"`; `null` disables starting a runner; any other value is the runner command to run.
 - `gitInit`: omitted or `false` creates playgrounds without Git metadata; `true` initializes each new playground as an independent Git repository. The `--git-init` CLI flag also enables it for that launch.
 
-Include comments in the generated configuration explaining the runner property, supported values, and the fact that omitted means `"auto"`, as well as the `gitInit` setting. Preserve comments when saving configuration changes. Editor choice is not configurable in this phase.
+Include comments in the generated configuration explaining the runner property, supported values, and the fact that omitted means `"auto"`, as well as the `gitInit` setting. Preserve comments when saving configuration changes. Editor choice is detected from the integrated terminal environment and is not configurable.
 
 The `--root <dir>` option overrides the playground root, primarily for development and testing. Never use the default playground root during development or tests; use a temporary or explicitly supplied root.
 
 ## Editor and runner behavior
 
-### Zed
+### Editors
 
-- Launch the Zed CLI as `zed -e <path-to-main>` so the file opens in the existing session.
+- Launch the Zed CLI as `zed -e <path-to-main>` or the VS Code CLI as `code --reuse-window <path-to-main>` so the file opens in the existing session.
 - Prefer `<project>/src/main.rs`. If it does not exist, recursively search the project for a Rust source file declaring a `main` entry point.
-- If no binary entry point can be found, report a clear error and do not launch Zed.
-- If `zed` is unavailable, report an actionable error.
+- If no binary entry point can be found, report a clear error and do not launch an editor.
+- If the selected editor CLI is unavailable, report an actionable error.
 - The editor process receives `PLAYGROUND_LOCATION` set to the selected playground's absolute path.
 
 ### Runner
@@ -59,5 +59,5 @@ The `--root <dir>` option overrides the playground root, primarily for developme
 - Use idiomatic Rust and appropriate libraries for a polished terminal experience.
 - Code must be testable and tested. Include tests for configuration handling, generated-name uniqueness, root overrides, and playground management.
 - Do not lose user work when operations fail; provide useful status and error messages.
-- Current editor support is Zed only. VS Code support is deferred to a future phase.
+- Supported editors are Zed and VS Code. Detect integrated terminals using `TERM_PROGRAM` (`zed` or `vscode`); accept the legacy Zed markers as a fallback.
 - Supported platforms are macOS and Linux. Windows is out of scope for now.
