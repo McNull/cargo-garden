@@ -37,10 +37,11 @@ older default locations is not migrated.
 The playgrounds screen is the main screen. Its footer shows `↑/↓` to navigate,
 `/` to search, `n` to create, `?` for screen-specific help, `m` to open the menu,
 and `q` to quit. The help popup also lists `enter` to open, `r` to rename,
-`D` (Shift+d) to duplicate, and `d` to delete after confirmation. When creating,
-leave the name blank to generate
-a unique readable name. Screens opened from the menu return to the playgrounds
-screen when closed.
+`D` (Shift+d) to duplicate, and `d` to delete after confirmation. Creating a
+playground adds it to the list and selects it without opening the editor or
+starting the runner; press Enter when you are ready to open it. When creating,
+leave the name blank to generate a unique readable name. Screens opened from the
+menu return to the playgrounds screen when closed.
 
 Press `m` to open the menu: choose **playgrounds**, **select runner**,
 or **quit**. Select runner offers `auto`, disabled, and each configured runner

@@ -7,13 +7,13 @@ Build `cargo-garden`, a polished terminal application for macOS and Linux that p
 ## Product experience
 
 - Present an interactive, searchable playground screen built with Ratatui; it is the main screen shown at startup. Use Crossterm for terminal input and control.
-- Support up/down navigation, Enter to open the selected playground, search by name, and shortcuts to create, rename, and delete playgrounds.
+- Support up/down navigation, Enter to open the selected playground, search by name, and shortcuts to create, rename, and delete playgrounds. Creating a playground only adds it to the list and selects it; the editor and runner start only when the user opens it.
 - Provide an `m` menu overlay with entries for playgrounds, select runner, and quit. The select-runner screen also provides runner creation, editing, and deletion, and returns to the playgrounds screen when closed.
 - Show concise, screen-specific shortcuts in each footer and a `?` help popup listing the active screen's keybindings. Require confirmation before deleting a playground.
 - Provide concise status messages during operations and helpful, actionable errors without losing user work.
 - At startup, require `TERM_PROGRAM=zed` or `TERM_PROGRAM=vscode`; accept `ZED_ENVIRONMENT=cli` and `ZED_TERM=true` as a legacy Zed fallback. Otherwise exit with guidance to launch cargo-garden from a supported editor's integrated terminal.
 - Stay in the current editor session throughout the flow. Never launch a new editor session.
-- Follow the main flow: select or create a playground, prepare it, open its Rust binary entry point in the current editor session, start the runner if enabled, and return to the menu when the runner stops. If the runner is disabled, return to the menu after opening the file.
+- Follow the main flow: select or create a playground, then explicitly open it to open its Rust binary entry point in the current editor session and start the runner if enabled. Return to the menu when the runner stops. If the runner is disabled, return to the menu after opening the file.
 
 ## Playground names and lifecycle
 

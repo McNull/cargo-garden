@@ -203,9 +203,7 @@ impl App {
             Screen::Playgrounds => {}
         }
         match self.mode {
-            Mode::Create | Mode::Rename | Mode::DuplicatePlayground => {
-                self.handle_input(key, terminal)?
-            }
+            Mode::Create | Mode::Rename | Mode::DuplicatePlayground => self.handle_input(key)?,
             Mode::RunnerName | Mode::RunnerCommand => self.handle_runner_input(key)?,
             Mode::ConfirmDelete => self.handle_delete_confirm(key)?,
             Mode::Search => self.handle_search(key),
@@ -512,7 +510,7 @@ impl App {
         Ok(())
     }
 
-    fn handle_input(&mut self, key: KeyEvent, terminal: &mut Tui) -> Result<()> {
+    fn handle_input(&mut self, key: KeyEvent) -> Result<()> {
         match key.code {
             KeyCode::Esc => {
                 self.mode = Mode::Browse;
@@ -529,9 +527,13 @@ impl App {
                         };
                         match self.store.create(&name, self.settings.git_init) {
                             Ok(_) => {
-                                self.status = format!("created '{name}'. opening…");
+                                self.status = format!("created '{name}'.");
                                 self.refresh()?;
-                                self.open(&name, terminal)?;
+                                self.selected = self
+                                    .filtered()
+                                    .iter()
+                                    .position(|playground| playground.as_str() == name)
+                                    .unwrap_or(self.selected);
                             }
                             Err(error) => self.status = error.to_string().to_lowercase(),
                         }
@@ -1322,6 +1324,34 @@ mod tests {
         assert_eq!(cursor_for(Mode::Search, "abc"), (11, 2).into());
         assert_eq!(cursor_for(Mode::Create, "abc"), (20, 2).into());
         assert_eq!(cursor_for(Mode::Rename, "abc"), (9, 2).into());
+    }
+
+    #[test]
+    fn creating_playground_selects_it_without_opening_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::initialize(temp.path().join("garden")).unwrap();
+        let mut app = App::new(
+            store,
+            Settings {
+                runner: RunnerSelection::Disabled,
+                runners: builtin_runners(),
+                custom_runners: std::collections::HashMap::new(),
+                git_init: false,
+            },
+            Editor::Zed,
+            false,
+        )
+        .unwrap();
+        app.mode = Mode::Create;
+        app.input.set("new-playground".into());
+
+        app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
+
+        assert_eq!(app.names, ["new-playground"]);
+        assert_eq!(app.selected_name().as_deref(), Some("new-playground"));
+        assert_eq!(app.status, "created 'new-playground'.");
+        assert!(matches!(app.mode, Mode::Browse));
     }
 
     #[test]
