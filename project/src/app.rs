@@ -13,9 +13,9 @@ use ratatui::{
     Terminal,
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{List, ListItem, ListState, Paragraph},
 };
 use std::{
     io::{self, Stdout},
@@ -58,7 +58,7 @@ impl App {
             query: String::new(),
             mode: Mode::Browse,
             input: String::new(),
-            status: "Welcome to cargo-garden. Press ? for shortcuts.".into(),
+            status: String::new(),
             verbose,
         })
     }
@@ -109,21 +109,21 @@ impl App {
                         };
                         match self.store.create(&name, self.settings.git_init) {
                             Ok(_) => {
-                                self.status = format!("Created '{name}'. Opening…");
+                                self.status = format!("created '{name}'. opening…");
                                 self.refresh()?;
                                 self.open(&name, terminal)?;
                             }
-                            Err(error) => self.status = error.to_string(),
+                            Err(error) => self.status = error.to_string().to_lowercase(),
                         }
                     }
                     Mode::Rename => {
                         if let Some(old) = self.selected_name() {
                             match self.store.rename(&old, &name) {
                                 Ok(()) => {
-                                    self.status = format!("Renamed '{old}' to '{name}'.");
+                                    self.status = format!("renamed '{old}' to '{name}'.");
                                     self.refresh()?;
                                 }
-                                Err(error) => self.status = error.to_string(),
+                                Err(error) => self.status = error.to_string().to_lowercase(),
                             }
                         }
                     }
@@ -149,18 +149,18 @@ impl App {
                 if let Some(name) = self.selected_name() {
                     match self.store.delete(&name) {
                         Ok(()) => {
-                            self.status = format!("Deleted '{name}'.");
+                            self.status = format!("deleted '{name}'.");
                             self.query.clear();
                             self.refresh()?;
                         }
-                        Err(error) => self.status = error.to_string(),
+                        Err(error) => self.status = error.to_string().to_lowercase(),
                     }
                     self.mode = Mode::Browse;
                 }
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                 self.mode = Mode::Browse;
-                self.status = "Deletion cancelled.".into();
+                self.status = "deletion cancelled.".into();
             }
             _ => {}
         }
@@ -190,10 +190,6 @@ impl App {
     fn handle_browse(&mut self, key: KeyEvent, terminal: &mut Tui) -> Result<bool> {
         match key.code {
             KeyCode::Char('q') | KeyCode::Char('Q') => return Ok(true),
-            KeyCode::Char('?') => {
-                self.status =
-                    "↑/↓ navigate  Enter open  / search  n new  r rename  d delete  q quit".into()
-            }
             KeyCode::Up => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down => {
                 self.selected = (self.selected + 1).min(self.filtered().len().saturating_sub(1))
@@ -210,7 +206,6 @@ impl App {
             KeyCode::Char('/') => {
                 self.query.clear();
                 self.mode = Mode::Search;
-                self.status = "Type to search; press Esc to clear search.".into();
             }
             KeyCode::Char('n') if self.query.is_empty() => {
                 self.mode = Mode::Create;
@@ -237,11 +232,54 @@ impl App {
             return Err(error);
         }
         match result {
-            Ok(messages) => self.status = messages.join(" "),
-            Err(error) => self.status = format!("{error:#}"),
+            Ok(messages) => {
+                self.status = relative_status_paths(&messages.join(" "), &path).to_lowercase()
+            }
+            Err(error) => {
+                self.status = relative_status_paths(&format!("{error:#}"), &path).to_lowercase()
+            }
         }
         Ok(())
     }
+}
+
+fn relative_status_paths(message: &str, playground: &std::path::Path) -> String {
+    let root = playground.to_string_lossy();
+    let name = playground
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_else(|| "playground".into());
+    let mut result = String::with_capacity(message.len());
+    let mut remaining = message;
+    while let Some(index) = remaining.find(root.as_ref()) {
+        let end = index + root.len();
+        let before = remaining[..index].chars().next_back();
+        let after = remaining[end..].chars().next();
+        let starts_path = before.is_none_or(|ch| !is_path_character(ch));
+        let child_path = after == Some('/');
+        let standalone_path = after.is_none_or(|ch| !is_path_character(ch));
+
+        if starts_path && (child_path || standalone_path) {
+            result.push_str(&remaining[..index]);
+            if child_path {
+                result.push_str(&name);
+                result.push('/');
+                remaining = &remaining[end + 1..];
+            } else {
+                result.push_str(&name);
+                remaining = &remaining[end..];
+            }
+        } else {
+            result.push_str(&remaining[..end]);
+            remaining = &remaining[end..];
+        }
+    }
+    result.push_str(remaining);
+    result
+}
+
+fn is_path_character(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/')
 }
 
 pub fn run(store: Store, settings: Settings, editor: Editor, verbose: bool) -> Result<()> {
@@ -278,88 +316,166 @@ fn run_loop(
 }
 
 fn draw(frame: &mut ratatui::Frame, app: &App) {
+    let input = input_prompt(app);
+    let has_status = !app.status.is_empty();
+    let mut constraints = vec![Constraint::Length(1), Constraint::Length(1)];
+    if input.is_some() {
+        constraints.push(Constraint::Length(1));
+    }
+    constraints.extend([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(3),
+    ]);
+    if has_status {
+        constraints.push(Constraint::Length(1));
+    }
+    constraints.push(Constraint::Length(1));
     let areas = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(3),
-            Constraint::Min(5),
-            Constraint::Length(3),
-            Constraint::Length(2),
-        ])
+        .constraints(constraints)
         .split(frame.area());
-    let title = Paragraph::new(Line::from(vec![
-        Span::styled(
-            " cargo-garden ",
-            Style::default()
-                .fg(Color::Green)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("Local Rust playgrounds"),
-    ]))
-    .block(Block::default().borders(Borders::ALL));
-    frame.render_widget(title, areas[0]);
+
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::raw("cargo-garden "),
+            Span::styled(
+                concat!("v", env!("CARGO_PKG_VERSION")),
+                Style::default().add_modifier(Modifier::DIM),
+            ),
+        ])),
+        areas[0],
+    );
+    frame.render_widget(
+        Paragraph::new("─".repeat(usize::from(frame.area().width)))
+            .style(Style::default().add_modifier(Modifier::DIM)),
+        areas[1],
+    );
+
+    let mut area_index = 2;
+    if let Some((prompt, cursor_offset)) = input {
+        frame.render_widget(Paragraph::new(prompt.as_str()), areas[area_index]);
+        if let Some(cursor_offset) = cursor_offset
+            && areas[area_index].width > 0
+        {
+            let x = areas[area_index]
+                .x
+                .saturating_add(cursor_offset.min(usize::from(areas[area_index].width - 1)) as u16);
+            frame.set_cursor_position((x, areas[area_index].y));
+        }
+        area_index += 1;
+    }
+
     let filtered = app.filtered();
+    area_index += 1;
+    let section_title = if filtered.is_empty() {
+        "playgrounds".to_owned()
+    } else {
+        format!("playgrounds ({})", filtered.len())
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            section_title,
+            Style::default().add_modifier(Modifier::DIM),
+        ))),
+        areas[area_index],
+    );
+    area_index += 1;
+    area_index += 1;
+
     let items = filtered
         .iter()
         .map(|name| ListItem::new(format!("  {name}")))
         .collect::<Vec<_>>();
+    let items = if items.is_empty() {
+        vec![
+            ListItem::new("  no playgrounds found")
+                .style(Style::default().add_modifier(Modifier::DIM)),
+        ]
+    } else {
+        items
+    };
     let mut state = ListState::default();
     state.select((!filtered.is_empty()).then_some(app.selected));
     let list = List::new(items)
-        .block(
-            Block::default()
-                .title(format!(" Playgrounds ({}) ", filtered.len()))
-                .borders(Borders::ALL),
-        )
-        .highlight_style(
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("▶ ");
-    frame.render_stateful_widget(list, areas[1], &mut state);
-    let prompt = match app.mode {
-        Mode::Create => format!("New playground name (blank = generated): {}", app.input),
-        Mode::Rename => format!("Rename playground: {}", app.input),
-        Mode::Search => format!("Search: {}", app.query),
-        Mode::ConfirmDelete => format!(
-            "Delete '{}' permanently? (y/n)",
-            app.selected_name().unwrap_or_default()
-        ),
-        Mode::Browse if !app.query.is_empty() => format!("Search: {}", app.query),
-        Mode::Browse => app.status.clone(),
-    };
-    frame.render_widget(
-        Paragraph::new(prompt).wrap(Wrap { trim: true }).block(
-            Block::default()
-                .title(" Status / input ")
-                .borders(Borders::ALL),
-        ),
-        areas[2],
-    );
-    let active_input = match app.mode {
-        Mode::Search => Some(format!("Search: {}", app.query)),
-        Mode::Create => Some(format!(
-            "New playground name (blank = generated): {}",
-            app.input
-        )),
-        Mode::Rename => Some(format!("Rename playground: {}", app.input)),
-        Mode::Browse | Mode::ConfirmDelete => None,
-    };
-    if let Some(prompt) = active_input {
-        let inner = areas[2].inner(ratatui::layout::Margin::new(1, 1));
-        if inner.width > 0 && inner.height > 0 {
-            let prompt_width = ratatui::text::Text::from(prompt.as_str()).width();
-            let x = inner
-                .x
-                .saturating_add(prompt_width.min(usize::from(inner.width - 1)) as u16);
-            frame.set_cursor_position((x, inner.y));
-        }
+        .highlight_style(Style::default().add_modifier(Modifier::REVERSED))
+        .highlight_symbol("· ");
+    frame.render_stateful_widget(list, areas[area_index], &mut state);
+    area_index += 1;
+
+    if has_status {
+        frame.render_widget(
+            Paragraph::new(app.status.as_str()).style(Style::default().add_modifier(Modifier::DIM)),
+            areas[area_index],
+        );
+        area_index += 1;
     }
-    frame.render_widget(
-        Paragraph::new("↑/↓ move · Enter open · / search · n new · r rename · d delete · q quit"),
-        areas[3],
-    );
+    frame.render_widget(shortcuts(), areas[area_index]);
+}
+
+fn input_prompt(app: &App) -> Option<(String, Option<usize>)> {
+    match app.mode {
+        Mode::Create => {
+            let label = "name (optional): ";
+            Some((
+                format!("{label}{}", app.input),
+                Some(label.len() + app.input.len()),
+            ))
+        }
+        Mode::Rename => {
+            let label = "name: ";
+            Some((
+                format!("{label}{}", app.input),
+                Some(label.len() + app.input.len()),
+            ))
+        }
+        Mode::Search => {
+            let label = "search: ";
+            Some((
+                format!("{label}{}", app.query),
+                Some(label.len() + app.query.len()),
+            ))
+        }
+        Mode::ConfirmDelete => Some((
+            format!(
+                "delete '{}' permanently? (y/n)",
+                app.selected_name().unwrap_or_default()
+            ),
+            None,
+        )),
+        Mode::Browse if !app.query.is_empty() => {
+            let label = "search: ";
+            Some((
+                format!("{label}{}", app.query),
+                Some(label.len() + app.query.len()),
+            ))
+        }
+        Mode::Browse => None,
+    }
+}
+
+fn shortcuts() -> Line<'static> {
+    let key_style = Style::default().add_modifier(Modifier::BOLD);
+    let description_style = Style::default().add_modifier(Modifier::DIM);
+    let entries = [
+        ("↑/↓", " move"),
+        ("enter", " open"),
+        ("/", " search"),
+        ("n", " new"),
+        ("r", " rename"),
+        ("d", " delete"),
+        ("q", " quit"),
+    ];
+    let mut spans = Vec::with_capacity(entries.len() * 2 + entries.len() - 1);
+    for (index, (key, description)) in entries.iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::styled("  ·  ", description_style));
+        }
+        spans.push(Span::styled(*key, key_style));
+        spans.push(Span::styled(*description, description_style));
+    }
+    Line::from(spans)
 }
 
 fn setup_terminal(terminal: &mut Tui) -> Result<()> {
@@ -410,8 +526,24 @@ mod tests {
 
     #[test]
     fn cursor_is_placed_at_the_end_of_each_active_input() {
-        assert_eq!(cursor_for(Mode::Search, "abc"), (12, 20).into());
-        assert_eq!(cursor_for(Mode::Create, "abc"), (45, 20).into());
-        assert_eq!(cursor_for(Mode::Rename, "abc"), (23, 20).into());
+        assert_eq!(cursor_for(Mode::Search, "abc"), (11, 2).into());
+        assert_eq!(cursor_for(Mode::Create, "abc"), (20, 2).into());
+        assert_eq!(cursor_for(Mode::Rename, "abc"), (9, 2).into());
+    }
+
+    #[test]
+    fn status_paths_are_relative_to_the_playground() {
+        let playground = std::path::Path::new("/garden/playground");
+        assert_eq!(
+            relative_status_paths(
+                "opened /garden/playground/src/main.rs in the current zed session; root /garden/playground",
+                playground,
+            ),
+            "opened playground/src/main.rs in the current zed session; root playground"
+        );
+        assert_eq!(
+            relative_status_paths("other /garden/playground-old/file", playground),
+            "other /garden/playground-old/file"
+        );
     }
 }

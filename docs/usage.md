@@ -34,10 +34,10 @@ It contains `config.jsonc` and each playground directory directly, such as
 `./playgrounds/<name>/`. `--root` overrides this data root. Existing data in
 older default locations is not migrated.
 
-The menu supports arrow-key navigation, Enter to open, `/` to search, `n` to
-create, `r` to rename, and `d` to delete after confirmation. Press `?` to show
-the shortcuts and `q` to quit. When creating, leave the name blank to generate
-a unique readable name.
+the menu shows its shortcuts in the footer: use the arrow keys to navigate,
+`enter` to open, `/` to search, `n` to create, `r` to rename, `d` to delete
+after confirmation, and `q` to quit. when creating, leave the name blank to
+generate a unique readable name.
 
 ## Editor and runner behavior
 
