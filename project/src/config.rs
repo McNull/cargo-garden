@@ -41,6 +41,8 @@ pub struct Runner {
 pub struct Settings {
     pub runner: RunnerSelection,
     pub runners: HashMap<String, Runner>,
+    /// Runner definitions supplied in config.jsonc, before merging with built-ins.
+    pub custom_runners: HashMap<String, Runner>,
     pub git_init: bool,
 }
 
@@ -129,7 +131,7 @@ pub fn load(path: &Path) -> Result<Settings> {
         Some(serde_json::Value::Bool(enabled)) => *enabled,
         Some(_) => anyhow::bail!("The 'gitInit' setting in config.jsonc must be a boolean"),
     };
-    let mut runners = builtin_runners();
+    let mut custom_runners = HashMap::new();
     if let Some(custom) = raw.get("runners") {
         let custom = custom
             .as_object()
@@ -146,9 +148,11 @@ pub fn load(path: &Path) -> Result<Settings> {
                     format!("Runner '{name}' must have a string 'command' in config.jsonc")
                 })?;
             let command = parse_command(command, &format!("runner '{name}'"))?;
-            runners.insert(name.clone(), Runner { command });
+            custom_runners.insert(name.clone(), Runner { command });
         }
     }
+    let mut runners = builtin_runners();
+    runners.extend(custom_runners.clone());
     let runner = parse_runner_selection(raw.get("runner"))?;
     if let RunnerSelection::Named(name) = &runner {
         anyhow::ensure!(
@@ -159,8 +163,210 @@ pub fn load(path: &Path) -> Result<Settings> {
     Ok(Settings {
         runner,
         runners,
+        custom_runners,
         git_init,
     })
+}
+
+pub fn save_runner_selection(path: &Path, selection: &RunnerSelection) -> Result<()> {
+    let value = match selection {
+        RunnerSelection::Auto => "\"auto\"".to_owned(),
+        RunnerSelection::Disabled => "null".to_owned(),
+        RunnerSelection::Named(name) => serde_json::to_string(name)?,
+    };
+    update_top_level_value(path, "runner", &value)
+}
+
+pub fn save_custom_runners(path: &Path, runners: &HashMap<String, Runner>) -> Result<()> {
+    let value = serde_json::to_string_pretty(
+        &runners
+            .iter()
+            .map(|(name, runner)| {
+                (
+                    name,
+                    serde_json::json!({ "command": shell_words::join(runner.command.iter().cloned()) }),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>(),
+    )?;
+    update_top_level_value(path, "runners", &value)
+}
+
+/// Replace one top-level JSONC property while leaving all other source text,
+/// including comments, untouched.
+fn update_top_level_value(path: &Path, key: &str, value: &str) -> Result<()> {
+    let source = std::fs::read_to_string(path)
+        .with_context(|| format!("Could not read configuration at {}", path.display()))?;
+    let (start, end, insertion) = top_level_property_value(&source, key)?;
+    let updated = if let Some((start, end)) = start.zip(end) {
+        format!("{}{}{}", &source[..start], value, &source[end..])
+    } else if insertion.is_none() {
+        let open = source
+            .find('{')
+            .context("Configuration must be an object")?;
+        format!(
+            "{}\n  \"{}\": {}{}",
+            &source[..=open],
+            key,
+            value,
+            &source[open + 1..]
+        )
+    } else {
+        let close = source
+            .rfind('}')
+            .context("Configuration must be an object")?;
+        let insertion = insertion.unwrap_or(close);
+        let remainder = &source[insertion..close];
+        let comma = if source[..insertion].trim_end().ends_with('{')
+            || remainder.trim_start().starts_with(',')
+        {
+            ""
+        } else {
+            ","
+        };
+        format!(
+            "{}{}{}\n  \"{}\": {}{}",
+            &source[..insertion],
+            comma,
+            remainder,
+            key,
+            value,
+            &source[close..]
+        )
+    };
+    std::fs::write(path, updated)
+        .with_context(|| format!("Could not write configuration at {}", path.display()))
+}
+
+/// Locate the value span for a top-level property in JSONC/JSON5 text. The
+/// config's existing JSON5 parser validates the document before it is used.
+fn top_level_property_value(
+    source: &str,
+    wanted: &str,
+) -> Result<(Option<usize>, Option<usize>, Option<usize>)> {
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    skip_jsonc_trivia(bytes, &mut i);
+    anyhow::ensure!(
+        bytes.get(i) == Some(&b'{'),
+        "Configuration must be an object"
+    );
+    i += 1;
+    let mut last_value_end = None;
+    loop {
+        skip_jsonc_trivia(bytes, &mut i);
+        if bytes.get(i) == Some(&b'}') || i >= bytes.len() {
+            return Ok((None, None, last_value_end));
+        }
+        let key = if bytes[i] == b'\"' || bytes[i] == b'\'' {
+            let quote = bytes[i];
+            let start = i + 1;
+            i += 1;
+            while i < bytes.len() && (bytes[i] != quote || bytes[i - 1] == b'\\') {
+                i += 1;
+            }
+            let key = &source[start..i];
+            i = (i + 1).min(bytes.len());
+            key.to_owned()
+        } else {
+            let start = i;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$')
+            {
+                i += 1;
+            }
+            source[start..i].to_owned()
+        };
+        skip_jsonc_trivia(bytes, &mut i);
+        anyhow::ensure!(
+            bytes.get(i) == Some(&b':'),
+            "Invalid configuration property"
+        );
+        i += 1;
+        skip_jsonc_trivia(bytes, &mut i);
+        let start = i;
+        let end = scan_jsonc_value_end(bytes, i)?;
+        if key == wanted {
+            return Ok((Some(start), Some(end), last_value_end));
+        }
+        last_value_end = Some(end);
+        i = end;
+        skip_jsonc_trivia(bytes, &mut i);
+        if bytes.get(i) == Some(&b',') {
+            i += 1;
+        }
+    }
+}
+
+fn skip_jsonc_trivia(bytes: &[u8], i: &mut usize) {
+    loop {
+        while bytes.get(*i).is_some_and(u8::is_ascii_whitespace) {
+            *i += 1;
+        }
+        if bytes.get(*i..*i + 2) == Some(b"//") {
+            *i += 2;
+            while *i < bytes.len() && bytes[*i] != b'\n' {
+                *i += 1;
+            }
+        } else if bytes.get(*i..*i + 2) == Some(b"/*") {
+            *i += 2;
+            while *i + 1 < bytes.len() && &bytes[*i..*i + 2] != b"*/" {
+                *i += 1;
+            }
+            *i = (*i + 2).min(bytes.len());
+        } else {
+            break;
+        }
+    }
+}
+
+fn scan_jsonc_value_end(bytes: &[u8], start: usize) -> Result<usize> {
+    let mut i = start;
+    let mut stack = Vec::new();
+    let mut quote = None;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if let Some(q) = quote {
+            if ch == b'\\' {
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+            if ch == q {
+                quote = None;
+            }
+        } else if ch == b'\"' || ch == b'\'' {
+            quote = Some(ch);
+        } else if bytes.get(i..i + 2) == Some(b"//") {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        } else if bytes.get(i..i + 2) == Some(b"/*") {
+            i += 2;
+            while i + 1 < bytes.len() && &bytes[i..i + 2] != b"*/" {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        } else if matches!(ch, b'{' | b'[') {
+            stack.push(ch);
+        } else if ch == b'}' || ch == b']' {
+            if stack.is_empty() {
+                break;
+            }
+            stack.pop();
+        } else if ch == b',' && stack.is_empty() {
+            break;
+        }
+        i += 1;
+    }
+    let mut end = i;
+    while end > start && bytes[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    anyhow::ensure!(end > start, "Configuration property has no value");
+    Ok(end)
 }
 
 fn parse_runner_selection(setting: Option<&serde_json::Value>) -> Result<RunnerSelection> {
@@ -329,5 +535,44 @@ mod tests {
         assert_eq!(settings.runner, RunnerSelection::Auto);
         assert!(settings.runners.contains_key("bacon"));
         assert!(settings.runners.contains_key("watchexec"));
+    }
+
+    #[test]
+    fn config_writes_update_runner_properties_and_preserve_comments() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("config.jsonc");
+        let contents = "// keep this comment\n{\n  runner: 'auto', // selection note\n  // custom runner note\n  gitInit: false\n}\n";
+        std::fs::write(&path, contents).unwrap();
+
+        save_runner_selection(&path, &RunnerSelection::Disabled).unwrap();
+        let custom = HashMap::from([(
+            "check".to_owned(),
+            Runner {
+                command: vec!["cargo".into(), "check".into()],
+            },
+        )]);
+        save_custom_runners(&path, &custom).unwrap();
+        let result = std::fs::read_to_string(&path).unwrap();
+
+        assert!(result.contains("// keep this comment"));
+        assert!(result.contains("// selection note"));
+        assert!(result.contains("// custom runner note"));
+        assert_eq!(load(&path).unwrap().runner, RunnerSelection::Disabled);
+        assert_eq!(
+            load(&path).unwrap().custom_runners["check"].command,
+            ["cargo", "check"]
+        );
+    }
+
+    #[test]
+    fn config_writes_add_missing_properties_to_an_empty_object() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("config.jsonc");
+        std::fs::write(&path, "{}\n").unwrap();
+        save_runner_selection(&path, &RunnerSelection::Auto).unwrap();
+        save_custom_runners(&path, &HashMap::new()).unwrap();
+        let settings = load(&path).unwrap();
+        assert_eq!(settings.runner, RunnerSelection::Auto);
+        assert!(settings.custom_runners.is_empty());
     }
 }

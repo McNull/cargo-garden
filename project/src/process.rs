@@ -207,6 +207,7 @@ mod tests {
         let settings = Settings {
             runner: RunnerSelection::Auto,
             runners: crate::config::builtin_runners(),
+            custom_runners: HashMap::new(),
             git_init: false,
         };
         assert_eq!(
@@ -237,6 +238,7 @@ mod tests {
                     command: vec!["cargo".into(), "check".into()],
                 },
             )]),
+            custom_runners: HashMap::new(),
             git_init: false,
         };
         assert_eq!(
@@ -261,6 +263,7 @@ mod tests {
                     ],
                 },
             )]),
+            custom_runners: HashMap::new(),
             git_init: false,
         };
         // Exercise the runner independently of editor launch.

@@ -6,9 +6,10 @@ Build `cargo-garden`, a polished terminal application for macOS and Linux that p
 
 ## Product experience
 
-- Present an interactive, searchable playground menu built with Ratatui; use Crossterm for terminal input and control.
+- Present an interactive, searchable playground screen built with Ratatui; it is the main screen shown at startup. Use Crossterm for terminal input and control.
 - Support up/down navigation, Enter to open the selected playground, search by name, and shortcuts to create, rename, and delete playgrounds.
-- Show available shortcuts in the interface and require confirmation before deleting a playground.
+- Provide an `m` menu overlay with entries for playgrounds, select runner, and quit. The select-runner screen also provides runner creation, editing, and deletion, and returns to the playgrounds screen when closed.
+- Show concise, screen-specific shortcuts in each footer and a `?` help popup listing the active screen's keybindings. Require confirmation before deleting a playground.
 - Provide concise status messages during operations and helpful, actionable errors without losing user work.
 - At startup, require `TERM_PROGRAM=zed` or `TERM_PROGRAM=vscode`; accept `ZED_ENVIRONMENT=cli` and `ZED_TERM=true` as a legacy Zed fallback. Otherwise exit with guidance to launch cargo-garden from a supported editor's integrated terminal.
 - Stay in the current editor session throughout the flow. Never launch a new editor session.
@@ -19,7 +20,7 @@ Build `cargo-garden`, a polished terminal application for macOS and Linux that p
 - Create new playgrounds as Rust projects using Cargo.
 - Let users supply an optional name. If omitted, generate a memorable, readable name in a style such as `graceful-kitty` or `aggressive-banana`, using ample developer- and technology-related words.
 - Ensure names are unique among existing playgrounds.
-- Support opening, renaming, and confirmed deletion of playgrounds.
+- Support opening, renaming, duplication, and confirmed deletion of playgrounds. Duplication uses a new unique name, updates the Cargo package name, excludes build output and Git history, and creates a fresh Git repository when `gitInit` is enabled.
 - Set `PLAYGROUND_LOCATION` to the selected playground's absolute path for Zed and runner processes.
 
 ## Storage and configuration
@@ -52,6 +53,7 @@ The `--root <dir>` option overrides the playground root, primarily for developme
 - `"auto"`: check for Bacon first, then Watchexec, and run the matching command from the merged runner list. If neither is installed, report this and return to the menu without crashing.
 - A runner name: run the matching command definition from the merged runner list.
 - User-defined runners override built-ins with the same name.
+- The TUI allows selecting the active runner and managing custom runner definitions. Built-ins can be overridden but cannot be removed; removing an override restores the built-in definition.
 - In configured runner arguments, expand `$PLAYGROUND_LOCATION` and `${PLAYGROUND_LOCATION}` to the selected playground's absolute path without splitting the path into multiple arguments.
 - Return to the playground menu after the runner exits. Handle command failures and missing executables gracefully.
 

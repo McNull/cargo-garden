@@ -34,10 +34,25 @@ It contains `config.jsonc` and each playground directory directly, such as
 `./playgrounds/<name>/`. `--root` overrides this data root. Existing data in
 older default locations is not migrated.
 
-the menu shows its shortcuts in the footer: use the arrow keys to navigate,
-`enter` to open, `/` to search, `n` to create, `r` to rename, `d` to delete
-after confirmation, and `q` to quit. when creating, leave the name blank to
-generate a unique readable name.
+The playgrounds screen is the main screen. Its footer shows `↑/↓` to navigate,
+`/` to search, `n` to create, `?` for screen-specific help, `m` to open the menu,
+and `q` to quit. The help popup also lists `enter` to open, `r` to rename,
+`D` (Shift+d) to duplicate, and `d` to delete after confirmation. When creating,
+leave the name blank to generate
+a unique readable name. Screens opened from the menu return to the playgrounds
+screen when closed.
+
+Press `m` to open the menu: choose **playgrounds**, **select runner**,
+or **quit**. Select runner offers `auto`, disabled, and each configured runner
+by name, marking the active choice with `*`. Use `n` to add a runner, `e` to
+edit a selected runner, `D` (Shift+d) to duplicate it, and `d` to remove a
+selected custom runner. The runners footer keeps the duplicate action in help
+instead of listing it among the shortcuts. Built-ins open directly in command editing, and cannot
+be removed.
+Choosing `auto`, disabled, or a named runner immediately saves the selection in
+`config.jsonc`. Built-in runners (`bacon` and `watchexec`) may be edited as
+overrides but cannot be removed; deleting an override restores the built-in
+command. Each screen has a `?` help popup with its own keybindings.
 
 ## Editor and runner behavior
 
