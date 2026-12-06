@@ -1,8 +1,8 @@
 [package]
 name = "cargo-garden"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "An offline collection of local Rust playgrounds for macOS and Linux"
+description = "Create offline rust playgrounds in zed/vscode."
 repository = "https://github.com/McNull/cargo-garden"
 readme = "../README.md"
 license = "MIT"
