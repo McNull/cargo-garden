@@ -41,11 +41,15 @@ a unique readable name.
 
 ## Editor and runner behavior
 
-On first launch, cargo-garden creates `config.jsonc` with comments describing
-the runner setting. An omitted runner uses `"auto"`; `null` disables it, and
-automatic runner selection uses `bacon run` when Bacon is available (rather
-than Bacon's default check job). The editor is selected automatically from the
-integrated terminal environment.
+On first launch, cargo-garden creates `config.jsonc` with comments and an example
+custom runner definition. The `runner` setting names a runner, defaults to
+`"auto"` when omitted, and accepts `null` to disable running. The built-in
+`bacon` runner invokes `bacon run` (rather than Bacon's default check job), and
+the built-in `watchexec` runner watches the selected project and invokes
+`cargo run`. In `"auto"` mode, cargo-garden checks for Bacon first, then
+Watchexec. User-defined runners in the optional `runners` object are merged with
+the built-ins and override built-ins with matching names. The editor is selected
+automatically from the integrated terminal environment.
 
 New playgrounds do not get their own Git repository by default. Set `gitInit`
 to `true` in `config.jsonc`, or pass `--git-init` when starting cargo-garden, to
@@ -61,21 +65,30 @@ CLI is available in the integrated terminal environment. `TERM_PROGRAM` is a
 terminal convention, not a formal cross-editor standard; the legacy Zed markers
 are also accepted when `TERM_PROGRAM` is unavailable.
 
-Custom values are command strings split into an executable and arguments using
-shell-like quoting, but **are not run through a shell**. Shell features such as
-pipes, redirects, variables, and command substitution are not available. For
-example:
+Runner definitions use command strings split into an executable and arguments using
+shell-like quoting, but **are not run through a shell**. Pipes, redirects, and
+command substitution are not available. In runner command arguments only,
+`$PLAYGROUND_LOCATION` and `${PLAYGROUND_LOCATION}` are replaced with the
+selected playground's absolute path. The replacement stays within its argument,
+including when the path contains spaces. For example, this uses `watchexec` to
+watch the selected project:
 
 ```json5
 {
-  runner: "cargo run --quiet",
+  runner: "watchexec",
+  runners: {
+    watchexec: {
+      command: "watchexec -r --project-origin $PLAYGROUND_LOCATION -- cargo run",
+    },
+    release: { command: "cargo run --release" },
+  },
 }
 ```
 
-The editor and runner processes receive `PLAYGROUND_LOCATION` set to the selected
-playground's absolute path and start with that playground as their working
-directory. Editor launch is asynchronous. A configured runner is run in the
-foreground, and the menu returns after it exits. Set `runner` to `null` to
+The editor and runner processes also receive `PLAYGROUND_LOCATION` set to the
+selected playground's absolute path and start with that playground as their
+working directory. Editor launch is asynchronous. A configured runner is run in
+the foreground, and the menu returns after it exits. Set `runner` to `null` to
 return immediately after opening the source file.
 
 ## Develop and test

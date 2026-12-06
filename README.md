@@ -27,8 +27,9 @@ Arrow keys move. Enter opens. `/` searches. `n` makes a project. `r` renames.
 `d` deletes after asking first. `q` quits. Very advanced cave technology.
 
 Projects grow in `./playgrounds/`. Use `--root <dir>` to choose another garden.
-Editor opens the project in the current session. Optional runner can use Bacon;
-see the [usage guide](https://github.com/McNull/cargo-garden/blob/main/docs/usage.md)
+Editor opens the project in the current session. Optional named runners include
+Bacon and Watchexec; see the
+[usage guide](https://github.com/McNull/cargo-garden/blob/main/docs/usage.md)
 for the knobs and other details.
 
 ## Grow from source

@@ -21,3 +21,8 @@ Application source and its Cargo manifest live in `./project`. Use `./playground
 - Do not use the default playground root for development or tests. Use a temporary directory or an explicitly supplied `--root` (the repository's `./playgrounds` directory is the standard development root).
 - Preserve users' playground data and configuration. Handle errors gracefully and provide actionable messages.
 - Keep supported-platform assumptions explicit: macOS and Linux are supported; Windows is not currently supported.
+
+## Compatibility policy
+
+- Until cargo-garden reaches version `1.0.0`, backwards compatibility is not required.
+- Do not add migrations for old configuration or data formats. The current implementation and its documented behavior are the source of truth.

@@ -1,4 +1,4 @@
-use crate::config::{CommandSetting, Editor, Settings};
+use crate::config::{Editor, Runner, RunnerSelection, Settings};
 use anyhow::{Context, Result};
 use std::{
     fs,
@@ -23,25 +23,45 @@ pub fn open_playground(
         main_file.display(),
         editor.name()
     ));
-    if matches!(settings.runner, CommandSetting::Disabled) {
+    if matches!(settings.runner, RunnerSelection::Disabled) {
         return Ok(messages);
     }
 
-    match &settings.runner {
-        CommandSetting::Disabled => messages.push("Runner disabled in config.".to_owned()),
-        CommandSetting::Auto if executable("bacon") => {
-            run_blocking("bacon", &bacon_run_args(), path)?;
-            messages.push("Runner finished.".to_owned());
-        }
-        CommandSetting::Auto => messages.push("Bacon is not installed. Install it with `cargo install bacon`, configure a runner, or set runner to null.".to_owned()),
-        CommandSetting::Command(parts) => {
-            if let Some((program, args)) = parts.split_first() {
+    match resolve_runner(settings, executable)? {
+        Some(command) => {
+            let command = expand_runner_args(&command, path);
+            if let Some((program, args)) = command.split_first() {
                 run_blocking(program, args, path)?;
                 messages.push("Runner finished.".to_owned());
             }
         }
+        None => messages.push("No automatic runner found. Install Bacon or Watchexec, configure a runner, or set runner to null.".to_owned()),
     }
     Ok(messages)
+}
+
+fn resolve_runner(
+    settings: &Settings,
+    is_executable: impl Fn(&str) -> bool,
+) -> Result<Option<Vec<String>>> {
+    match &settings.runner {
+        RunnerSelection::Disabled => Ok(None),
+        RunnerSelection::Named(name) => settings
+            .runners
+            .get(name)
+            .map(|runner| Some(runner.command.clone()))
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Runner '{name}' is not defined. Add it to the 'runners' object in config.jsonc."
+                )
+            }),
+        RunnerSelection::Auto => Ok(["bacon", "watchexec"].into_iter().find_map(|name| {
+            (is_executable(name))
+                .then(|| settings.runners.get(name))
+                .flatten()
+                .map(|runner: &Runner| runner.command.clone())
+        })),
+    }
 }
 
 fn log_editor_command(program: &str, args: &[String], verbose: bool) {
@@ -132,8 +152,30 @@ fn run_blocking(program: &str, args: &[String], path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn bacon_run_args() -> Vec<String> {
-    vec!["run".to_owned()]
+fn expand_runner_args(args: &[String], path: &Path) -> Vec<String> {
+    let path = path.to_string_lossy();
+    args.iter()
+        .map(|arg| expand_runner_arg(arg, &path))
+        .collect()
+}
+
+fn expand_runner_arg(arg: &str, path: &str) -> String {
+    let mut expanded = String::with_capacity(arg.len());
+    let mut remaining = arg;
+    while !remaining.is_empty() {
+        if let Some(rest) = remaining.strip_prefix("${PLAYGROUND_LOCATION}") {
+            expanded.push_str(path);
+            remaining = rest;
+        } else if let Some(rest) = remaining.strip_prefix("$PLAYGROUND_LOCATION") {
+            expanded.push_str(path);
+            remaining = rest;
+        } else {
+            let character = remaining.chars().next().expect("remaining is not empty");
+            expanded.push(character);
+            remaining = &remaining[character.len_utf8()..];
+        }
+    }
+    expanded
 }
 
 fn executable(program: &str) -> bool {
@@ -151,7 +193,8 @@ fn candidate_exists(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::CommandSetting;
+    use crate::config::{Runner, RunnerSelection};
+    use std::collections::HashMap;
 
     #[test]
     fn executable_detection_uses_path() {
@@ -160,8 +203,46 @@ mod tests {
     }
 
     #[test]
-    fn automatic_bacon_runner_uses_run_job() {
-        assert_eq!(bacon_run_args(), ["run"]);
+    fn automatic_runner_prefers_bacon_then_watchexec() {
+        let settings = Settings {
+            runner: RunnerSelection::Auto,
+            runners: crate::config::builtin_runners(),
+            git_init: false,
+        };
+        assert_eq!(
+            resolve_runner(&settings, |name| name == "watchexec").unwrap(),
+            Some(vec![
+                "watchexec".into(),
+                "-r".into(),
+                "--project-origin".into(),
+                "$PLAYGROUND_LOCATION".into(),
+                "--".into(),
+                "cargo".into(),
+                "run".into()
+            ])
+        );
+        assert_eq!(
+            resolve_runner(&settings, |name| name == "bacon" || name == "watchexec").unwrap(),
+            Some(vec!["bacon".into(), "run".into()])
+        );
+    }
+
+    #[test]
+    fn named_runner_uses_custom_definition() {
+        let settings = Settings {
+            runner: RunnerSelection::Named("check".into()),
+            runners: HashMap::from([(
+                "check".into(),
+                Runner {
+                    command: vec!["cargo".into(), "check".into()],
+                },
+            )]),
+            git_init: false,
+        };
+        assert_eq!(
+            resolve_runner(&settings, |_| false).unwrap(),
+            Some(vec!["cargo".into(), "check".into()])
+        );
     }
 
     #[test]
@@ -169,19 +250,41 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().canonicalize().unwrap();
         let settings = Settings {
-            runner: CommandSetting::Command(vec![
-                "/bin/sh".into(),
-                "-c".into(),
-                "test \"$PLAYGROUND_LOCATION\" = \"$PWD\"".into(),
-            ]),
+            runner: RunnerSelection::Named("test".into()),
+            runners: HashMap::from([(
+                "test".into(),
+                Runner {
+                    command: vec![
+                        "/bin/sh".into(),
+                        "-c".into(),
+                        "test \"$PLAYGROUND_LOCATION\" = \"$PWD\"".into(),
+                    ],
+                },
+            )]),
             git_init: false,
         };
         // Exercise the runner independently of editor launch.
-        let parts = match &settings.runner {
-            CommandSetting::Command(parts) => parts,
-            _ => unreachable!(),
-        };
+        let parts = &settings.runners["test"].command;
         run_blocking(&parts[0], &parts[1..], &path).unwrap();
+    }
+
+    #[test]
+    fn runner_location_placeholders_expand_without_splitting_paths() {
+        let args = vec![
+            "-w".into(),
+            "$PLAYGROUND_LOCATION".into(),
+            "--config=${PLAYGROUND_LOCATION}/watch.toml".into(),
+        ];
+        let path = Path::new("/path/with spaces");
+
+        assert_eq!(
+            expand_runner_args(&args, path),
+            [
+                "-w",
+                "/path/with spaces",
+                "--config=/path/with spaces/watch.toml"
+            ]
+        );
     }
 
     #[test]

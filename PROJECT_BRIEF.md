@@ -28,10 +28,11 @@ By default, the **playground root** is `./playgrounds/` relative to the current 
 
 The JSONC configuration supports these properties:
 
-- `runner`: omitted means `"auto"`; `null` disables starting a runner; any other value is the runner command to run.
+- `runner`: omitted means `"auto"`; `null` disables starting a runner; otherwise, the value names a runner from the merged built-in and user-defined runner list.
+- `runners`: optional object mapping runner names to objects with a `command` string. User definitions merge with built-ins and override a built-in when names collide. Built-ins are `bacon` (`bacon run`) and `watchexec` (`watchexec -r --project-origin $PLAYGROUND_LOCATION -- cargo run`).
 - `gitInit`: omitted or `false` creates playgrounds without Git metadata; `true` initializes each new playground as an independent Git repository. The `--git-init` CLI flag also enables it for that launch.
 
-Include comments in the generated configuration explaining the runner property, supported values, and the fact that omitted means `"auto"`, as well as the `gitInit` setting. Preserve comments when saving configuration changes. Editor choice is detected from the integrated terminal environment and is not configurable.
+Include comments in the generated configuration explaining the runner property, supported values, and the fact that omitted means `"auto"`, with an example custom `runners` section and `PLAYGROUND_LOCATION` placeholder usage, as well as the `gitInit` setting. Preserve comments when saving configuration changes. Editor choice is detected from the integrated terminal environment and is not configurable.
 
 The `--root <dir>` option overrides the playground root, primarily for development and testing. Never use the default playground root during development or tests; use a temporary or explicitly supplied root.
 
@@ -48,10 +49,10 @@ The `--root <dir>` option overrides the playground root, primarily for developme
 ### Runner
 
 - `null`: do not start a runner.
-- `"auto"`: use `bacon run` to run the project if `bacon` is available (not
-  Bacon's default check job).
-- If Bacon is unavailable, report this clearly and return to the menu without crashing.
-- Any other value: run the configured command with `PLAYGROUND_LOCATION` set in its environment.
+- `"auto"`: check for Bacon first, then Watchexec, and run the matching command from the merged runner list. If neither is installed, report this and return to the menu without crashing.
+- A runner name: run the matching command definition from the merged runner list.
+- User-defined runners override built-ins with the same name.
+- In configured runner arguments, expand `$PLAYGROUND_LOCATION` and `${PLAYGROUND_LOCATION}` to the selected playground's absolute path without splitting the path into multiple arguments.
 - Return to the playground menu after the runner exits. Handle command failures and missing executables gracefully.
 
 ## Quality and scope

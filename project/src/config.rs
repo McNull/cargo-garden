@@ -1,27 +1,63 @@
 use anyhow::{Context, Result, bail};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 const DEFAULT_CONFIG: &str = r#"{
-  // Runner to start after opening the project in your editor. Omitted means "auto"; null
-  // disables it. "auto" uses Bacon when installed. Any other string is a
-  // command and optional arguments, for example: "cargo run".
+  // Runner to start after opening the project in your editor. Omitted means
+  // "auto" (Bacon first, then Watchexec); null disables it. Otherwise, use a
+  // runner name from the built-in or custom runner list.
   "runner": "auto",
+  // Optional custom runners are merged with built-ins. Custom definitions
+  // override built-ins with the same name. In command arguments,
+  // $PLAYGROUND_LOCATION (or ${PLAYGROUND_LOCATION}) expands to the selected
+  // playground's absolute path without splitting paths that contain spaces.
+  // "runners": {
+  //   "watchexec": {
+  //     "command": "watchexec -r --project-origin $PLAYGROUND_LOCATION -- cargo run"
+  //   },
+  //   "bacon": { "command": "bacon run" },
+  //   "release": { "command": "cargo run --release" }
+  // },
   // Initialize each new playground as its own Git repository.
   "gitInit": false
 }
 "#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CommandSetting {
+pub enum RunnerSelection {
     Auto,
     Disabled,
-    Command(Vec<String>),
+    Named(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Runner {
+    pub command: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
-    pub runner: CommandSetting,
+    pub runner: RunnerSelection,
+    pub runners: HashMap<String, Runner>,
     pub git_init: bool,
+}
+
+pub fn builtin_runners() -> HashMap<String, Runner> {
+    [
+        ("bacon", "bacon run"),
+        (
+            "watchexec",
+            "watchexec -r --project-origin $PLAYGROUND_LOCATION -- cargo run",
+        ),
+    ]
+    .into_iter()
+    .map(|(name, command)| {
+        let parts = shell_words::split(command).expect("built-in runner command is valid");
+        (name.to_owned(), Runner { command: parts })
+    })
+    .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,25 +129,65 @@ pub fn load(path: &Path) -> Result<Settings> {
         Some(serde_json::Value::Bool(enabled)) => *enabled,
         Some(_) => anyhow::bail!("The 'gitInit' setting in config.jsonc must be a boolean"),
     };
+    let mut runners = builtin_runners();
+    if let Some(custom) = raw.get("runners") {
+        let custom = custom
+            .as_object()
+            .context("The 'runners' setting in config.jsonc must be an object")?;
+        for (name, definition) in custom {
+            anyhow::ensure!(!name.trim().is_empty(), "Runner names cannot be empty");
+            let definition = definition
+                .as_object()
+                .with_context(|| format!("Runner '{name}' in config.jsonc must be an object"))?;
+            let command = definition
+                .get("command")
+                .and_then(serde_json::Value::as_str)
+                .with_context(|| {
+                    format!("Runner '{name}' must have a string 'command' in config.jsonc")
+                })?;
+            let command = parse_command(command, &format!("runner '{name}'"))?;
+            runners.insert(name.clone(), Runner { command });
+        }
+    }
+    let runner = parse_runner_selection(raw.get("runner"))?;
+    if let RunnerSelection::Named(name) = &runner {
+        anyhow::ensure!(
+            runners.contains_key(name),
+            "Runner '{name}' is not defined. Add it to the 'runners' object in config.jsonc."
+        );
+    }
     Ok(Settings {
-        runner: parse_setting(raw.get("runner"), "runner")?,
+        runner,
+        runners,
         git_init,
     })
 }
 
-fn parse_setting(setting: Option<&serde_json::Value>, key: &str) -> Result<CommandSetting> {
+fn parse_runner_selection(setting: Option<&serde_json::Value>) -> Result<RunnerSelection> {
     match setting {
-        None => Ok(CommandSetting::Auto),
-        Some(serde_json::Value::Null) => Ok(CommandSetting::Disabled),
-        Some(serde_json::Value::String(value)) if value == "auto" => Ok(CommandSetting::Auto),
-        Some(serde_json::Value::String(value)) => {
-            let parts = shell_words::split(value)
-                .with_context(|| format!("Could not parse the {key} command in config.jsonc"))?;
-            anyhow::ensure!(!parts.is_empty(), "The {key} command cannot be empty");
-            Ok(CommandSetting::Command(parts))
+        None => Ok(RunnerSelection::Auto),
+        Some(serde_json::Value::Null) => Ok(RunnerSelection::Disabled),
+        Some(serde_json::Value::String(value)) if value == "auto" => Ok(RunnerSelection::Auto),
+        Some(serde_json::Value::String(value)) if !value.trim().is_empty() => {
+            Ok(RunnerSelection::Named(value.clone()))
         }
-        Some(_) => anyhow::bail!("The '{key}' setting in config.jsonc must be a string or null"),
+        Some(serde_json::Value::String(_)) => {
+            anyhow::bail!("The 'runner' setting in config.jsonc cannot be empty")
+        }
+        Some(_) => anyhow::bail!(
+            "The 'runner' setting in config.jsonc must be a runner name, 'auto', or null"
+        ),
     }
+}
+
+fn parse_command(command: &str, description: &str) -> Result<Vec<String>> {
+    let parts = shell_words::split(command)
+        .with_context(|| format!("Could not parse the {description} command in config.jsonc"))?;
+    anyhow::ensure!(
+        !parts.is_empty(),
+        "The {description} command cannot be empty"
+    );
+    Ok(parts)
 }
 
 pub fn default_config() -> &'static str {
@@ -123,16 +199,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_omitted_values_and_parses_commands() {
+    fn runner_selection_defaults_and_parses_names() {
         let value: serde_json::Value = json5::from_str(r#"{ runner: null }"#).unwrap();
         assert_eq!(
-            parse_setting(value.get("runner"), "runner").unwrap(),
-            CommandSetting::Disabled
+            parse_runner_selection(value.get("runner")).unwrap(),
+            RunnerSelection::Disabled
         );
         let empty: serde_json::Value = json5::from_str("{}").unwrap();
         assert_eq!(
-            parse_setting(empty.get("runner"), "runner").unwrap(),
-            CommandSetting::Auto
+            parse_runner_selection(empty.get("runner")).unwrap(),
+            RunnerSelection::Auto
+        );
+        let named: serde_json::Value = json5::from_str(r#"{ runner: 'watchexec' }"#).unwrap();
+        assert_eq!(
+            parse_runner_selection(named.get("runner")).unwrap(),
+            RunnerSelection::Named("watchexec".into())
         );
     }
 
@@ -185,13 +266,68 @@ mod tests {
     fn loads_commented_config_and_preserves_its_contents() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("config.jsonc");
-        let contents = "// keep this comment\n{ runner: 'cargo run --quiet' }\n";
+        let contents = "// keep this comment\n{ runner: 'custom', runners: { custom: { command: 'cargo run --quiet' } } }\n";
         std::fs::write(&path, contents).unwrap();
         let settings = load(&path).unwrap();
-        assert_eq!(
-            settings.runner,
-            CommandSetting::Command(vec!["cargo".into(), "run".into(), "--quiet".into()])
-        );
+        assert_eq!(settings.runner, RunnerSelection::Named("custom".into()));
         assert_eq!(std::fs::read_to_string(path).unwrap(), contents);
+    }
+
+    #[test]
+    fn custom_runners_merge_and_override_builtins() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("config.jsonc");
+        std::fs::write(
+            &path,
+            r#"{
+                runner: "watchexec",
+                runners: {
+                    watchexec: { command: "echo custom" },
+                    check: { command: "cargo check" }
+                }
+            }"#,
+        )
+        .unwrap();
+        let settings = load(&path).unwrap();
+        assert_eq!(settings.runners["watchexec"].command, ["echo", "custom"]);
+        assert_eq!(settings.runners["bacon"].command, ["bacon", "run"]);
+        assert_eq!(settings.runners["check"].command, ["cargo", "check"]);
+    }
+
+    #[test]
+    fn malformed_custom_runner_is_rejected() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("config.jsonc");
+        std::fs::write(&path, r#"{ runners: { broken: { command: "  " } } }"#).unwrap();
+        assert!(
+            load(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("cannot be empty")
+        );
+    }
+
+    #[test]
+    fn unknown_runner_name_is_rejected_during_config_load() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("config.jsonc");
+        std::fs::write(&path, r#"{ runner: "missing" }"#).unwrap();
+        assert!(
+            load(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("Runner 'missing' is not defined")
+        );
+    }
+
+    #[test]
+    fn generated_default_config_is_parseable_and_has_builtin_runners() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("config.jsonc");
+        std::fs::write(&path, default_config()).unwrap();
+        let settings = load(&path).unwrap();
+        assert_eq!(settings.runner, RunnerSelection::Auto);
+        assert!(settings.runners.contains_key("bacon"));
+        assert!(settings.runners.contains_key("watchexec"));
     }
 }

@@ -379,7 +379,7 @@ fn restore_terminal() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::CommandSetting;
+    use crate::config::{RunnerSelection, builtin_runners};
     use ratatui::backend::{Backend, TestBackend};
 
     fn cursor_for(mode: Mode, input: &str) -> ratatui::layout::Position {
@@ -388,7 +388,8 @@ mod tests {
         let mut app = App::new(
             store,
             Settings {
-                runner: CommandSetting::Disabled,
+                runner: RunnerSelection::Disabled,
+                runners: builtin_runners(),
                 git_init: false,
             },
             Editor::Zed,

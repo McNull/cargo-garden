@@ -32,7 +32,7 @@ At startup, create the playground root and the configuration file if they do not
 
 Support the command-line option `--root <dir>` to override the playground root. This is intended for development and testing. Never use the default playground root during development or tests; use a temporary or explicitly supplied root instead.
 
-The configuration has a `runner` property. If omitted, use `"auto"`. If `null`, do not start a runner. Otherwise, treat the value as the runner command to run. It also has an optional boolean `gitInit`, defaulting to `false`; when true, initialize each new playground as an independent Git repository. A `--git-init` CLI flag enables this for a single launch.
+The configuration has a `runner` property. If omitted, use `"auto"`. If `null`, do not start a runner. Otherwise, the value names a runner from the merged built-in and user-defined runner list. The optional `runners` object maps names to objects with a `command` string; user entries override built-ins with matching names. Built-ins are `bacon` (`bacon run`) and `watchexec` (`watchexec -r --project-origin $PLAYGROUND_LOCATION -- cargo run`). In `"auto"` mode, check for Bacon first and Watchexec second, then use the selected runner's command from the merged list. In runner command arguments, expand `$PLAYGROUND_LOCATION` and `${PLAYGROUND_LOCATION}` to the selected playground's absolute path without splitting paths that contain spaces. It also has an optional boolean `gitInit`, defaulting to `false`; when true, initialize each new playground as an independent Git repository. A `--git-init` CLI flag enables this for a single launch.
 
 Because omitted JSON properties represent the `"auto"` behavior, document this clearly in the config comments.
 
@@ -49,9 +49,9 @@ Prefer `<project>/src/main.rs`. If it is missing, scan Rust source files in the 
 ## Runner behavior
 
 - If `runner` is `null`, do not start a runner.
-- If `runner` is `"auto"`, check whether `bacon` is available and run `bacon run` if present (not Bacon's default check job).
-- If Bacon is unavailable, report this clearly and return to the playground menu without crashing.
-- For any other `runner` value, run the configured command with `PLAYGROUND_LOCATION` set in its environment.
+- If `runner` is `"auto"`, check whether `bacon` is available, then `watchexec`; run the selected command from the merged runner list.
+- If neither built-in is available, report this clearly and return to the playground menu without crashing.
+- If `runner` is a name, run the matching command from the merged runner list with `PLAYGROUND_LOCATION` set in its environment.
 
 When the runner exits, return to the playground selection menu. Handle command failures and missing executables gracefully, with useful error messages.
 
